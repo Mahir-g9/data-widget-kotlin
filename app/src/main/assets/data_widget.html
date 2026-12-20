@@ -1,0 +1,8 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{margin:0;background:#07080c;color:#f4f5f8;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh}.card{width:92%;padding:20px;border-radius:28px;background:linear-gradient(145deg,#ffe53b,#ffb800);color:#2a2000}.num{font-size:40px;font-weight:700}.sub{font-size:16px;opacity:.85}</style>
+</head><body><div class="card"><div class="num" id="num">10.00000 GB</div><div class="sub" id="sub">7-day countdown</div></div>
+<script>
+const start=new Date(2026,11,20).getTime(),tot=10,day=864e5;
+function r(){const d=Math.max(0,Math.min(7,(Date.now()-start)/day));const v=Math.max(0,tot-(tot/7)*d);document.getElementById("num").textContent=v.toFixed(5)+" GB";document.getElementById("sub").textContent=(v*1000).toFixed(1)+" MB remaining";}
+r();setInterval(r,60000);
+</script></body></html>
