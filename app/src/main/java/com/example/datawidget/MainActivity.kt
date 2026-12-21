@@ -18,6 +18,7 @@ import android.view.Gravity
 import android.view.View
 import android.webkit.WebView
 import android.widget.*
+import androidx.core.widget.doAfterTextChanged
 import com.example.datawidget.studio.*
 import org.json.JSONArray
 import org.json.JSONObject
@@ -110,7 +111,7 @@ class MainActivity : Activity() {
         val top = LinearLayout(this)
         top.addView(label("widcat", 26f), lp(0, -2, 1f))
         top.addView(button("API key") { keySettings() }, lp(-2, -2))
-        root.addView(nav(if (onHome) 0 else 1))
+        root.addView(nav(0))
         root.addView(top)
         val list = column()
         val widgets = runCatching { store.listWidgets() }.getOrDefault(emptyList())
@@ -130,7 +131,7 @@ class MainActivity : Activity() {
         val bar = LinearLayout(this)
         listOf("Home", "Create", "Preview").forEachIndexed { i, name ->
             bar.addView(button(name, if (i == active) "#5B6CFF" else "#23262F") {
-                when (i) { 0 -> home(); 1 -> chat(); else -> phone() }
+                when (i) { 0 -> home(); 1 -> make(); else -> phone() }
             }, lp(0, -2, 1f))
         }
         return bar
@@ -150,6 +151,66 @@ class MainActivity : Activity() {
             else AlertDialog.Builder(this)
                 .setItems(widgets.map { it.name }.toTypedArray()) { _, i -> view.add(widgets[i].id) }.show()
         }, lp(-1, -2))
+        setContentView(root)
+    }
+
+    private fun make() {
+        onHome = false
+        onChat = false
+        live = null
+        val saved = getSharedPreferences("create_draft", MODE_PRIVATE)
+        val root = screen()
+        root.addView(nav(1))
+        val form = column()
+        fun field(key: String, title: String, start: String, lines: Int = 1): EditText {
+            val input = EditText(this).apply {
+                if (lines > 1) {
+                    inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                    minLines = lines
+                    gravity = Gravity.TOP
+                }
+                setText(saved.getString(key, start))
+                setTextColor(Color.WHITE)
+                doAfterTextChanged { saved.edit().putString(key, it.toString()).apply() }
+            }
+            form.addView(label(title, 14f))
+            form.addView(input)
+            return input
+        }
+        val name = field("name", "Name", "My widget")
+        val color = field("color", "Background color", "#171A22")
+        val radius = field("radius", "Corner radius (0-60)", "20")
+        val code = field("html", "HTML", "<h2 style='text-align:center'>Hello</h2>", 8)
+
+        fun record(): WidgetRecord {
+            val bg = color.text.toString().trim().takeIf { it.matches(Regex("#[0-9a-fA-F]{6}")) } ?: "#171A22"
+            val round = (radius.text.toString().toIntOrNull() ?: 20).coerceIn(0, 60)
+            val html = "<meta name='viewport' content='width=device-width,initial-scale=1'>" +
+                "<body style='margin:0;background:transparent'>" +
+                "<div style='height:100vh;overflow:hidden;color:white;font-family:sans-serif;" +
+                "background:$bg;border-radius:${round}px'>${code.text}</div></body>"
+            return WidgetRecord(id = System.currentTimeMillis().toString(),
+                name = name.text.toString().ifBlank { "My widget" }, htmlOverride = html)
+        }
+
+        form.addView(button("Preview") {
+            val web = WebView(this).apply {
+                settings.javaScriptEnabled = true
+                settings.blockNetworkLoads = true
+                setBackgroundColor(Color.TRANSPARENT)
+                loadDataWithBaseURL(null, record().htmlOverride, "text/html", "utf-8", null)
+            }
+            val box = FrameLayout(this)
+            box.addView(web, FrameLayout.LayoutParams(720, 420, Gravity.CENTER))
+            AlertDialog.Builder(this).setView(box).setPositiveButton("Close", null).show()
+        }, lp(-1, -2))
+        form.addView(button("Create widget", "#5B6CFF") {
+            store.upsertWidget(record())
+            saved.edit().clear().apply()
+            toast("Widget created")
+            home()
+        }, lp(-1, -2))
+        root.addView(ScrollView(this).apply { addView(form) }, lp(-1, 0, 1f))
         setContentView(root)
     }
 
@@ -259,7 +320,6 @@ class MainActivity : Activity() {
                 chat()
             }
         }, lp(-2, -2))
-        root.addView(nav(if (onHome) 0 else 1))
         root.addView(top)
         val list = column()
         history().forEach { bubble(list, it.getString("r"), it.getString("t")) }

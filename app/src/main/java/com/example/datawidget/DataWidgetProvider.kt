@@ -35,6 +35,7 @@ class DataWidgetProvider : AppWidgetProvider() {
             id to WebView(app).apply {
                 settings.javaScriptEnabled = true
                 settings.blockNetworkLoads = true
+                setBackgroundColor(0)
                 setLayerType(View.LAYER_TYPE_SOFTWARE, null)
                 measure(View.MeasureSpec.makeMeasureSpec(720, View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(420, View.MeasureSpec.EXACTLY))
