@@ -27,5 +27,6 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/data_widget_info" />
         </receiver>
+        <activity android:name=".PickActivity" android:exported="false" android:taskAffinity="" android:excludeFromRecents="true" android:theme="@android:style/Theme.Material.Dialog" />
     </application>
 </manifest>

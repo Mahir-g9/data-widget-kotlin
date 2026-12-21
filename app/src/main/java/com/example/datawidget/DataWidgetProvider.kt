@@ -1,5 +1,7 @@
 package com.example.datawidget
 
+import android.app.Activity
+import android.app.AlertDialog
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
@@ -7,30 +9,36 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.webkit.WebView
 import android.widget.RemoteViews
+import com.example.datawidget.studio.WidgetHtmlCompiler
+import com.example.datawidget.studio.WidgetStorage
 
 class DataWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, appWidgetIds: IntArray) {
         if (appWidgetIds.isEmpty()) return
         val app = context.applicationContext
         val prefs = app.getSharedPreferences("widget_prefs", Context.MODE_PRIVATE)
-        val fallback = app.assets.open("data_widget.html").bufferedReader().use { it.readText() }
-        val html = prefs.getString("html", fallback) ?: fallback
-        val width = 720
-        val height = 420
+        val saved = runCatching { WidgetStorage(app).listWidgets() }.getOrDefault(emptyList())
         val pages = appWidgetIds.map { id ->
+            var design = prefs.getString("w_$id", null)
+            if (design == null) {
+                design = prefs.getString("pending", null)
+                if (design != null) prefs.edit().putString("w_$id", design).remove("pending").apply()
+            }
+            val html = saved.find { it.id == design }?.let { WidgetHtmlCompiler.compile(it) }
+                ?: "<body style='background:#14161c;color:white;font:18px sans-serif;text-align:center;padding-top:60px'>Tap to choose a widget</body>"
             id to WebView(app).apply {
                 settings.javaScriptEnabled = true
+                settings.blockNetworkLoads = true
                 setLayerType(View.LAYER_TYPE_SOFTWARE, null)
-                measure(
-                    View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
-                )
-                layout(0, 0, width, height)
+                measure(View.MeasureSpec.makeMeasureSpec(720, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(420, View.MeasureSpec.EXACTLY))
+                layout(0, 0, 720, 420)
                 loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
             }
         }
@@ -38,25 +46,49 @@ class DataWidgetProvider : AppWidgetProvider() {
         Handler(Looper.getMainLooper()).postDelayed({
             try {
                 for ((id, web) in pages) {
-                    val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                    val bmp = Bitmap.createBitmap(720, 420, Bitmap.Config.ARGB_8888)
                     web.draw(Canvas(bmp))
-                    val refresh = Intent(app, DataWidgetProvider::class.java).apply {
-                        action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
-                        putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, intArrayOf(id))
-                    }
-                    val pi = PendingIntent.getBroadcast(
-                        app, id, refresh,
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                    )
+                    val pick = Intent(app, PickActivity::class.java)
+                        .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
                     val views = RemoteViews(app.packageName, R.layout.widget_data)
                     views.setImageViewBitmap(R.id.widget_image, bmp)
-                    views.setOnClickPendingIntent(R.id.widget_image, pi)
+                    views.setOnClickPendingIntent(R.id.widget_image, PendingIntent.getActivity(app, id, pick,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
                     manager.updateAppWidget(id, views)
                     web.destroy()
                 }
             } finally {
                 pending.finish()
             }
-        }, 1200)
+        }, 900)
+    }
+
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        val edit = context.getSharedPreferences("widget_prefs", Context.MODE_PRIVATE).edit()
+        appWidgetIds.forEach { edit.remove("w_$it") }
+        edit.apply()
+    }
+}
+
+class PickActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 0)
+        val list = WidgetStorage(this).listWidgets()
+        if (list.isEmpty()) {
+            startActivity(Intent(this, MainActivity::class.java))
+            finish()
+            return
+        }
+        AlertDialog.Builder(this).setTitle("Choose a design")
+            .setItems(list.map { it.name }.toTypedArray()) { _, i ->
+                getSharedPreferences("widget_prefs", MODE_PRIVATE).edit().putString("w_$id", list[i].id).apply()
+                sendBroadcast(Intent(this, DataWidgetProvider::class.java)
+                    .setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, intArrayOf(id)))
+                finish()
+            }
+            .setOnCancelListener { finish() }.show()
     }
 }

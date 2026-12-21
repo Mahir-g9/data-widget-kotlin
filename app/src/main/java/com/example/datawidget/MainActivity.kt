@@ -13,63 +13,63 @@ import android.os.Bundle
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.text.InputType
+import android.util.Base64
 import android.view.Gravity
 import android.view.View
 import android.webkit.WebView
 import android.widget.*
-import androidx.core.widget.doAfterTextChanged
 import com.example.datawidget.studio.*
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 
 class MainActivity : Activity() {
     private val store by lazy { WidgetStorage(this) }
-    private lateinit var content: FrameLayout
-    private var tab = 0
-    private var draft = ""
-    private var prompt = ""
+    private val chatFile by lazy { File(filesDir, "chat.json") }
+    private var onHome = true
     private var busy = false
-    private var editing: WidgetRecord? = null
+    private var attach: JSONObject? = null
+    private var attachName = ""
+    private var draft = ""
+    private var liveText = ""
+    private var live: TextView? = null
+    private var scroll: ScrollView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val fallback = assets.open("data_widget.html").bufferedReader().use { it.readText() }
-        draft = getSharedPreferences("widget_prefs", MODE_PRIVATE).getString("html", fallback) ?: fallback
-        content = FrameLayout(this)
-        val nav = row(button("Home") { show(0) }, button("Create") { show(1) }, button("Preview") { show(2) })
-        val root = column(nav, content)
-        root.setBackgroundColor(Color.parseColor("#07080C"))
-        root.setPadding(24, 24, 24, 24)
-        setContentView(root)
         if (store.apiKey().isEmpty()) contentResolver.persistedUriPermissions.firstOrNull()?.let { restore(it.uri) }
-        show(0)
+        home()
     }
 
-    private fun button(label: String, action: () -> Unit) = Button(this).apply {
-        text = label
-        isAllCaps = false
-        setOnClickListener { action() }
+    override fun onBackPressed() {
+        if (onHome) super.onBackPressed() else home()
     }
-    private fun column(vararg views: View) = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        views.forEach { addView(it) }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun shape(color: String) = GradientDrawable().apply {
+        setColor(Color.parseColor(color))
+        cornerRadius = dp(16).toFloat()
     }
-    private fun row(vararg views: View) = LinearLayout(this).apply {
-        views.forEach { addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
-    }
-    private fun label(value: String) = TextView(this).apply {
+    private fun label(value: String, size: Float = 16f) = TextView(this).apply {
         text = value
-        textSize = 16f
+        textSize = size
         setTextColor(Color.WHITE)
-        setPadding(8, 16, 8, 16)
+        setPadding(dp(12), dp(10), dp(12), dp(10))
     }
-    private fun field(value: String, hintText: String, lines: Int) = EditText(this).apply {
-        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-        setText(value)
-        hint = hintText
-        minLines = lines
-        gravity = Gravity.TOP
-        setTextColor(Color.WHITE)
-        setHintTextColor(Color.GRAY)
+    private fun button(value: String, color: String = "#23262F", action: (View) -> Unit) = label(value).apply {
+        gravity = Gravity.CENTER
+        background = shape(color)
+        setOnClickListener { action(it) }
+    }
+    private fun lp(w: Int, h: Int, weight: Float = 0f) = LinearLayout.LayoutParams(w, h, weight).apply {
+        setMargins(dp(4), dp(4), dp(4), dp(4))
+    }
+    private fun column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    private fun screen() = column().apply {
+        setBackgroundColor(Color.parseColor("#0B0D12"))
+        setPadding(dp(12), dp(12), dp(12), dp(12))
     }
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     private fun confirm(message: String, yes: () -> Unit) {
@@ -78,205 +78,270 @@ class MainActivity : Activity() {
             .setNegativeButton("No", null).show()
     }
 
-    private fun show(index: Int) {
-        tab = index
-        content.removeAllViews()
-        val page = when (index) {
-            0 -> home()
-            1 -> create()
-            else -> preview()
-        }
-        content.addView(ScrollView(this).apply { addView(page) })
-    }
-
-    private fun home(): View {
-        val status = if (store.apiKey().isEmpty()) "Missing" else "Configured"
-        val page = column(
-            label("API key: $status"),
-            button("API key settings") { keySettings() },
-            button("New widget") {
-                editing = null
-                draft = ""
-                prompt = ""
-                show(1)
-            }
-        )
+    private fun home() {
+        onHome = true
+        live = null
+        val root = screen()
+        val top = LinearLayout(this)
+        top.addView(label("widcat", 26f), lp(0, -2, 1f))
+        top.addView(button("API key") { keySettings() }, lp(-2, -2))
+        root.addView(top)
+        val list = column()
         val widgets = runCatching { store.listWidgets() }.getOrDefault(emptyList())
-        if (widgets.isEmpty()) page.addView(label("No saved widgets yet"))
+        if (widgets.isEmpty()) list.addView(label("No widgets yet. Tap AI to make one."))
         for (w in widgets) {
-            val item = LinearLayout(this)
-            item.addView(button(w.name) { load(w); show(2) }, LinearLayout.LayoutParams(0, -2, 1f))
-            val more = button("\u22EE") {}
-            more.setOnClickListener {
-                PopupMenu(this, more).apply {
-                    listOf("Edit Code", "Edit Settings", "Delete").forEach { menu.add(it) }
-                    setOnMenuItemClickListener { choice ->
-                        when (choice.title.toString()) {
-                            "Edit Code" -> { load(w); show(1) }
-                            "Edit Settings" -> widgetSettings(w)
-                            else -> confirm("Delete ${w.name}?") {
-                                store.deleteWidget(w.id)
-                                if (editing?.id == w.id) editing = null
-                                show(0)
-                            }
-                        }
-                        true
+            val card = LinearLayout(this).apply { background = shape("#171A22") }
+            card.addView(button(w.name, "#171A22") { preview(w) }, lp(0, -2, 1f))
+            card.addView(button("\u22EE", "#171A22") { more(it, w) }, lp(-2, -2))
+            list.addView(card, lp(-1, -2))
+        }
+        root.addView(ScrollView(this).apply { addView(list) }, lp(-1, 0, 1f))
+        root.addView(button("\u2726 AI", "#5B6CFF") { chat() }, lp(-1, -2))
+        setContentView(root)
+    }
+
+    private fun more(anchor: View, w: WidgetRecord) {
+        PopupMenu(this, anchor).apply {
+            listOf("Add to Home Screen", "Edit Code", "Rename", "Delete").forEach { menu.add(it) }
+            setOnMenuItemClickListener {
+                when (it.title.toString()) {
+                    "Add to Home Screen" -> addHome(w.id)
+                    "Edit Code" -> edit("Edit code", WidgetHtmlCompiler.compile(w)) { code -> save(w.copy(htmlOverride = code)) }
+                    "Rename" -> edit("Rename", w.name) { name -> save(w.copy(name = name.ifBlank { w.name })) }
+                    else -> confirm("Delete ${w.name}?") {
+                        store.deleteWidget(w.id)
+                        refresh()
+                        home()
                     }
-                    show()
                 }
+                true
             }
-            item.addView(more)
-            page.addView(item)
-        }
-        return page
-    }
-
-    private fun load(w: WidgetRecord) {
-        editing = w
-        draft = w.htmlOverride.ifBlank {
-            JSONObject().put("name", w.name).put("theme", w.theme).put("headline", w.headline)
-                .put("unit", w.unit).put("subtext", w.subtext).put("primaryColor", w.primaryColor)
-                .put("secondaryColor", w.secondaryColor).put("textColor", w.textColor)
-                .put("radiusDp", w.radiusDp).toString(2)
+            show()
         }
     }
 
-    private fun widgetSettings(w: WidgetRecord) {
-        val name = field(w.name, "Name", 1)
-        val radius = field(w.radiusDp.toString(), "Corner radius 0-60", 1)
-        val light = CheckBox(this).apply {
-            text = "Light theme"
-            isChecked = w.theme == "light"
-        }
-        AlertDialog.Builder(this).setTitle("Widget settings")
-            .setView(column(name, radius, light))
-            .setPositiveButton("Save") { _, _ ->
-                val updated = w.copy(
-                    name = name.text.toString().ifBlank { w.name },
-                    radiusDp = (radius.text.toString().toIntOrNull() ?: w.radiusDp).coerceIn(0, 60),
-                    theme = if (light.isChecked) "light" else "dark"
-                )
-                store.upsertWidget(updated)
-                if (editing?.id == w.id) load(updated)
-                show(0)
-            }
+    private fun edit(title: String, value: String, done: (String) -> Unit) {
+        val input = EditText(this).apply { setText(value) }
+        AlertDialog.Builder(this).setTitle(title).setView(input)
+            .setPositiveButton("Save") { _, _ -> done(input.text.toString()) }
             .setNegativeButton("Cancel", null).show()
     }
 
-    private fun record(): WidgetRecord? {
-        val source = draft.trim()
-        val base = editing ?: WidgetRecord(id = System.currentTimeMillis().toString(), name = "Widget")
-        if (source.startsWith("<")) return base.copy(htmlOverride = source)
-        return runCatching {
-            val o = JSONObject(source)
-            fun text(key: String, old: String) = o.optString(key, old).replace("<", "").replace(">", "")
-            fun color(key: String, old: String) =
-                o.optString(key, old).takeIf { it.matches(Regex("#[0-9a-fA-F]{3,8}")) } ?: old
-            base.copy(
-                name = text("name", base.name), theme = text("theme", base.theme),
-                headline = text("headline", base.headline), unit = text("unit", base.unit),
-                subtext = text("subtext", base.subtext),
-                primaryColor = color("primaryColor", base.primaryColor),
-                secondaryColor = color("secondaryColor", base.secondaryColor),
-                textColor = color("textColor", base.textColor),
-                radiusDp = o.optInt("radiusDp", base.radiusDp).coerceIn(0, 60),
-                htmlOverride = ""
-            )
-        }.getOrNull()
+    private fun save(w: WidgetRecord) {
+        store.upsertWidget(w)
+        refresh()
+        home()
     }
 
-    private fun create(): View {
-        val ask = field(prompt, "Describe your widget", 3)
-        ask.doAfterTextChanged { prompt = it.toString() }
-        val code = field(draft, "JSON spec or HTML", 10)
-        code.doAfterTextChanged { draft = it.toString() }
-        val send = button(if (busy) "Generating..." else "Send") { generate() }
-        send.isEnabled = !busy
-        return column(
-            ask, send, code,
-            row(button("Save") { save() }, button("Preview") { show(2) }),
-            button("Add / refresh on Home Screen") { apply() }
-        )
+    private fun preview(w: WidgetRecord) {
+        val web = WebView(this).apply {
+            settings.javaScriptEnabled = true
+            settings.blockNetworkLoads = true
+            loadDataWithBaseURL(null, WidgetHtmlCompiler.compile(w), "text/html", "utf-8", null)
+        }
+        val box = FrameLayout(this)
+        box.addView(web, FrameLayout.LayoutParams(720, 420, Gravity.CENTER))
+        AlertDialog.Builder(this).setTitle(w.name).setView(box)
+            .setPositiveButton("Add to Home") { _, _ -> addHome(w.id) }
+            .setNegativeButton("Close", null).show()
     }
 
-    private fun generate() {
+    private fun widgetIds() = AppWidgetManager.getInstance(this)
+        .getAppWidgetIds(ComponentName(this, DataWidgetProvider::class.java))
+
+    private fun refresh() {
+        sendBroadcast(Intent(this, DataWidgetProvider::class.java)
+            .setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, widgetIds()))
+    }
+
+    private fun addHome(id: String) {
+        val prefs = getSharedPreferences("widget_prefs", MODE_PRIVATE)
+        val edit = prefs.edit()
+        widgetIds().filter { !prefs.contains("w_$it") }.forEach { edit.putString("w_$it", "") }
+        edit.putString("pending", id).apply()
+        val manager = AppWidgetManager.getInstance(this)
+        if (Build.VERSION.SDK_INT >= 26 && manager.isRequestPinAppWidgetSupported) {
+            manager.requestPinAppWidget(ComponentName(this, DataWidgetProvider::class.java), null, null)
+        }
+        toast("If nothing appears: long-press home screen > Widgets > widcat")
+    }
+
+    private fun history(): List<JSONObject> = runCatching {
+        val all = JSONArray(chatFile.readText())
+        val limit = System.currentTimeMillis() - 7L * 86400000L
+        (0 until all.length()).map { all.getJSONObject(it) }.filter { it.getLong("time") > limit }
+    }.getOrDefault(emptyList())
+
+    private fun remember(role: String, value: String) {
+        val all = history() + JSONObject().put("r", role).put("t", value).put("time", System.currentTimeMillis())
+        chatFile.writeText(JSONArray(all).toString())
+    }
+
+    private fun bubble(list: LinearLayout, role: String, value: String): TextView {
+        val view = label(value)
+        view.background = shape(if (role == "user") "#2D3563" else "#171A22")
+        view.setTextIsSelectable(true)
+        list.addView(view, lp(-1, -2))
+        return view
+    }
+
+    private fun bottom() {
+        scroll?.post { scroll?.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun chat() {
+        onHome = false
+        live = null
+        val root = screen()
+        val top = LinearLayout(this)
+        top.addView(button("\u2190") { home() }, lp(-2, -2))
+        top.addView(label("AI", 22f), lp(0, -2, 1f))
+        top.addView(button("Clear") {
+            confirm("Clear chat history?") {
+                chatFile.delete()
+                chat()
+            }
+        }, lp(-2, -2))
+        root.addView(top)
+        val list = column()
+        history().forEach { bubble(list, it.getString("r"), it.getString("t")) }
+        if (busy) live = bubble(list, "model", liveText.ifEmpty { "..." })
+        scroll = ScrollView(this).apply { addView(list) }
+        root.addView(scroll, lp(-1, 0, 1f))
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            hint = "Message"
+            maxLines = 5
+            setText(draft)
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.GRAY)
+        }
+        val row = LinearLayout(this)
+        row.addView(button(if (attach == null) "+" else "\u2713") {
+            draft = input.text.toString()
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 3)
+        }, lp(-2, -2))
+        row.addView(input, lp(0, -2, 1f))
+        row.addView(button("Send", "#5B6CFF") { send(input.text.toString().trim()) }, lp(-2, -2))
+        root.addView(row)
+        setContentView(root)
+        bottom()
+    }
+
+    private fun send(message: String) {
+        if (busy || (message.isEmpty() && attach == null)) return
         val key = store.apiKey()
         if (key.isEmpty()) return keySettings()
-        if (prompt.isBlank()) return toast("Write a prompt first")
-        val request = if (draft.trim().startsWith("{")) "$prompt\nCurrent spec: $draft" else prompt
-        val notes = store.memoryNotes()
+        val file = attach
+        remember("user", if (file == null) message else "$message\n[file: $attachName]")
+        val past = history().takeLast(20)
+        val contents = JSONArray()
+        past.forEachIndexed { i, m ->
+            val parts = JSONArray().put(JSONObject().put("text", m.getString("t")))
+            if (i == past.lastIndex && file != null) parts.put(file)
+            contents.put(JSONObject().put("role", m.getString("r")).put("parts", parts))
+        }
+        val mine = store.listWidgets().take(8).joinToString("\n") {
+            "id=${it.id} name=${it.name} html=${it.htmlOverride.take(1500)}"
+        }
+        val system = "You are the widcat assistant. Use the widget tool to create, update, delete a widget " +
+            "or put it on the home screen (action home). For create and update send a complete self-contained " +
+            "HTML document designed for a 260x150 CSS px card, rounded, no external resources. Draw real " +
+            "graphics with inline SVG or CSS. Home screen widgets are still snapshots, so the first frame " +
+            "must look complete. Current widgets:\n$mine"
+        val tool = """{"functionDeclarations":[{"name":"widget","description":"Manage the user's widgets","parameters":{"type":"OBJECT","properties":{"action":{"type":"STRING","enum":["create","update","delete","home"]},"id":{"type":"STRING"},"name":{"type":"STRING"},"html":{"type":"STRING"}},"required":["action","id"]}}]}"""
+        val body = JSONObject()
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
+            .put("contents", contents)
+            .put("tools", JSONArray().put(JSONObject(tool))).toString()
+        draft = ""
+        attach = null
         busy = true
-        show(1)
+        liveText = ""
+        chat()
+        stream(key, body)
+    }
+
+    private fun stream(key: String, body: String) {
         Thread {
-            val result = GeminiJsonClient.generateWidgetJson(key, request, notes)
-            runOnUiThread {
-                if (isDestroyed) return@runOnUiThread
-                busy = false
-                if (tab == 1) show(1)
-                result.onSuccess { json ->
-                    confirm("Use this generated widget?\n\n$json") {
-                        draft = json
-                        show(2)
+            val reply = StringBuilder()
+            val calls = mutableListOf<JSONObject>()
+            val result = runCatching {
+                val conn = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse")
+                    .openConnection() as HttpURLConnection
+                conn.requestMethod = "POST"
+                conn.doOutput = true
+                conn.connectTimeout = 15000
+                conn.readTimeout = 60000
+                conn.setRequestProperty("Content-Type", "application/json")
+                conn.setRequestProperty("x-goog-api-key", key)
+                conn.outputStream.use { it.write(body.toByteArray()) }
+                if (conn.responseCode !in 200..299) {
+                    error("HTTP ${conn.responseCode} ${conn.errorStream?.bufferedReader()?.readText()?.take(200)}")
+                }
+                conn.inputStream.bufferedReader().forEachLine { line ->
+                    if (!line.startsWith("data:")) return@forEachLine
+                    val parts = JSONObject(line.substring(5)).optJSONArray("candidates")?.optJSONObject(0)
+                        ?.optJSONObject("content")?.optJSONArray("parts") ?: return@forEachLine
+                    for (i in 0 until parts.length()) {
+                        val part = parts.getJSONObject(i)
+                        part.optJSONObject("functionCall")?.optJSONObject("args")?.let { calls.add(it) }
+                        val piece = part.optString("text")
+                        if (piece.isNotEmpty() && !part.optBoolean("thought")) {
+                            reply.append(piece)
+                            val soFar = reply.toString()
+                            runOnUiThread {
+                                liveText = soFar
+                                live?.text = soFar
+                                bottom()
+                            }
+                        }
                     }
-                }.onFailure { toast("Generation failed: ${it.message.orEmpty().replace(key, "***").take(200)}") }
+                }
+            }
+            runOnUiThread {
+                busy = false
+                result.onFailure { reply.append("\nError: ${it.message.orEmpty().replace(key, "***")}") }
+                if (reply.isNotEmpty()) remember("model", reply.toString().trim())
+                if (!onHome) chat()
+                if (result.isSuccess && calls.isNotEmpty() && !isDestroyed) permission(calls)
             }
         }.start()
     }
 
-    private fun save() {
-        val w = record() ?: return toast("Invalid JSON")
-        confirm("Save ${w.name}?") {
-            store.upsertWidget(w)
-            editing = w
-            toast("Saved")
-        }
+    private fun permission(calls: List<JSONObject>) {
+        val summary = calls.joinToString("\n") { "\u2022 ${it.optString("action")}: ${it.optString("name", it.optString("id"))}" }
+        AlertDialog.Builder(this)
+            .setTitle("Allow the AI to create, update, delete your widget?")
+            .setMessage(summary).setCancelable(false)
+            .setPositiveButton("Allow") { _, _ ->
+                calls.forEach { run(it) }
+                refresh()
+                remember("model", "Done:\n$summary")
+                if (onHome) home() else chat()
+            }
+            .setNegativeButton("Deny") { _, _ ->
+                remember("model", "Widget change denied")
+                if (!onHome) chat()
+            }.show()
     }
 
-    private fun apply() {
-        val w = record() ?: return toast("Invalid JSON")
-        confirm("Put this on the home screen? All widcat widgets will show it.") {
-            getSharedPreferences("widget_prefs", MODE_PRIVATE).edit()
-                .putString("html", WidgetHtmlCompiler.compile(w)).apply()
-            val manager = AppWidgetManager.getInstance(this)
-            val provider = ComponentName(this, DataWidgetProvider::class.java)
-            val ids = manager.getAppWidgetIds(provider)
-            if (ids.isNotEmpty()) {
-                sendBroadcast(Intent(this, DataWidgetProvider::class.java)
-                    .setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE)
-                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids))
-            } else if (!(Build.VERSION.SDK_INT >= 26 && manager.isRequestPinAppWidgetSupported &&
-                    manager.requestPinAppWidget(provider, null, null))) {
-                toast("Long-press home screen > Widgets > widcat")
+    private fun run(call: JSONObject) {
+        val id = call.optString("id").replace(Regex("[^A-Za-z0-9_-]"), "_").take(40)
+        if (id.isEmpty()) return
+        val old = store.listWidgets().find { it.id == id }
+        when (call.optString("action")) {
+            "create", "update" -> {
+                val html = call.optString("html")
+                val name = call.optString("name", old?.name ?: "Widget")
+                if (html.isNotBlank()) store.upsertWidget(
+                    (old ?: WidgetRecord(id = id, name = name)).copy(name = name, htmlOverride = html))
             }
+            "delete" -> store.deleteWidget(id)
+            "home" -> if (old != null) addHome(id)
         }
-    }
-
-    private fun preview(): View {
-        val w = record() ?: return label("Invalid JSON. Fix it in Create.")
-        val web = WebView(this).apply {
-            settings.javaScriptEnabled = true
-            settings.blockNetworkLoads = true
-        }
-        fun render() = web.loadDataWithBaseURL(null, WidgetHtmlCompiler.compile(w), "text/html", "utf-8", null)
-        fun size(width: Int, height: Int) {
-            web.layoutParams = FrameLayout.LayoutParams(width, height, Gravity.CENTER)
-        }
-        size(720, 420)
-        render()
-        val phone = FrameLayout(this).apply {
-            background = GradientDrawable().apply {
-                setColor(Color.BLACK)
-                cornerRadius = 80f
-                setStroke(8, Color.DKGRAY)
-            }
-            minimumHeight = 1100
-            addView(web)
-        }
-        return column(
-            row(button("Wide") { size(720, 420) }, button("Short") { size(720, 280) }, button("Square") { size(420, 420) }),
-            phone,
-            button("Reload data") { render() }
-        )
     }
 
     private fun keySettings() {
@@ -285,53 +350,58 @@ class MainActivity : Activity() {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
         var dialog: AlertDialog? = null
-        val body = column(
-            label(if (store.apiKey().isEmpty()) "Missing" else "Configured"),
-            input,
-            button("Save / Rotate Key") {
-                if (input.text.isBlank()) toast("Key is empty") else {
-                    store.saveApiKey(input.text.toString())
-                    dialog?.dismiss()
-                    show(tab)
-                }
-            },
-            button("Clear Key") {
-                confirm("Clear the key? The backup file is not deleted.") {
-                    store.saveApiKey("")
-                    contentResolver.persistedUriPermissions.forEach {
-                        contentResolver.releasePersistableUriPermission(it.uri, 3)
-                    }
-                    dialog?.dismiss()
-                    show(tab)
-                }
-            },
-            button("Export to folder") {
-                confirm("The backup is plain text. Apps with access to that folder can read it. Continue?") {
-                    dialog?.dismiss()
-                    pickFolder(1)
-                }
-            },
-            button("Import from folder") {
-                dialog?.dismiss()
-                pickFolder(2)
+        val body = column()
+        body.addView(label(if (store.apiKey().isEmpty()) "Missing" else "Configured"))
+        body.addView(input)
+        fun item(name: String, action: () -> Unit) = body.addView(button(name) {
+            dialog?.dismiss()
+            action()
+        }, lp(-1, -2))
+        item("Save / Rotate Key") {
+            if (input.text.isNotBlank()) store.saveApiKey(input.text.toString())
+        }
+        item("Clear Key") {
+            store.saveApiKey("")
+            contentResolver.persistedUriPermissions.forEach {
+                contentResolver.releasePersistableUriPermission(it.uri, 3)
             }
-        )
-        dialog = AlertDialog.Builder(this).setTitle("API key")
-            .setView(ScrollView(this).apply { addView(body) })
+        }
+        item("Export to folder (plain text)") { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), 1) }
+        item("Import from folder") { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), 2) }
+        dialog = AlertDialog.Builder(this).setTitle("API key").setView(body)
             .setNegativeButton("Close", null).show()
     }
 
-    private fun pickFolder(code: Int) = startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), code)
-
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        val tree = data?.data ?: return
+        val uri = data?.data ?: return
         if (resultCode != RESULT_OK) return
         runCatching {
-            contentResolver.takePersistableUriPermission(tree, 3)
-            if (requestCode == 1) backup(tree) else if (!restore(tree)) error("No key file")
-        }.onSuccess { toast("Done") }.onFailure { toast("Folder backup/restore failed") }
-        show(tab)
+            if (requestCode == 3) {
+                readFile(uri)
+                chat()
+            } else {
+                contentResolver.takePersistableUriPermission(uri, 3)
+                if (requestCode == 1) backup(uri) else check(restore(uri))
+                toast("Done")
+            }
+        }.onFailure { toast("Failed: file missing, too large or unreadable") }
+    }
+
+    private fun readFile(uri: Uri) {
+        val type = contentResolver.getType(uri) ?: "text/plain"
+        val bytes = contentResolver.openInputStream(uri)!!.use { stream ->
+            check(stream.available() <= 4000000)
+            stream.readBytes()
+        }
+        check(bytes.size <= 4000000)
+        attach = if (type.startsWith("image/") || type == "application/pdf") {
+            JSONObject().put("inlineData", JSONObject().put("mimeType", type)
+                .put("data", Base64.encodeToString(bytes, Base64.NO_WRAP)))
+        } else {
+            JSONObject().put("text", "Attached file:\n" + String(bytes).take(20000))
+        }
+        attachName = uri.lastPathSegment?.substringAfterLast('/') ?: "file"
     }
 
     private fun keyFile(tree: Uri): Uri? {
