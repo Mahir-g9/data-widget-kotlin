@@ -105,6 +105,7 @@ class MainActivity : Activity() {
 
     private fun home() {
         onHome = true
+        editId = null
         onChat = false
         live = null
         val root = screen()
@@ -156,7 +157,48 @@ class MainActivity : Activity() {
         if (draftItem != null) view.placeDraft()
     }
 
-    private fun draftPrefs() = getSharedPreferences("create_draft", MODE_PRIVATE)
+    private var editId: String? = null
+
+    private fun draftPrefs() = getSharedPreferences(if (editId == null) "create_draft" else "edit_draft", MODE_PRIVATE)
+
+    private fun openEditor(w: WidgetRecord) {
+        editId = w.id
+        val source = WidgetHtmlCompiler.compile(w)
+        val inner = Regex("(?s)<div style='height:100vh;.*?border-radius:\\d+px'>(.*)</div></body>$")
+            .find(source)?.groupValues?.get(1)
+        val c = w.settings.custom
+        draftPrefs().edit().clear()
+            .putString("html", inner ?: source)
+            .putBoolean("raw", inner == null)
+            .putString("title", w.name)
+            .putString("sx", w.settings.spanCols.toString())
+            .putString("sy", w.settings.spanRows.toString())
+            .putString("sec", c.seconds.toString())
+            .putString("min", c.minutes.toString())
+            .putString("hour", c.hours.toString())
+            .putString("day", c.days.toString())
+            .putBoolean("light", w.theme == "light")
+            .putString("radius", w.radiusDp.toString())
+            .putBoolean("clear", source.contains("background:transparent;border-radius"))
+            .putBoolean("js", !source.contains("script-src 'none'"))
+            .putBoolean("confirm", getSharedPreferences("widget_cfg", MODE_PRIVATE).getBoolean("confirm_${w.id}", true))
+            .apply()
+        make()
+    }
+
+    private fun commit(): String? {
+        val id = editId ?: System.currentTimeMillis().toString()
+        val widget = draftWidget(id)
+        if (widget == null) {
+            toast("Enter some HTML first")
+            return null
+        }
+        store.upsertWidget(widget)
+        getSharedPreferences("widget_cfg", MODE_PRIVATE).edit()
+            .putBoolean("confirm_$id", draftPrefs().getBoolean("confirm", true)).apply()
+        refresh()
+        return id
+    }
 
     private fun draftWidget(id: String): WidgetRecord? {
         val d = draftPrefs()
@@ -177,7 +219,7 @@ class MainActivity : Activity() {
             name = d.getString("title", "").orEmpty().ifBlank { "My widget" },
             theme = if (light) "light" else "dark",
             radiusDp = radius,
-            htmlOverride = html,
+            htmlOverride = if (d.getBoolean("raw", false)) code else html,
             settings = WidgetSettings(
                 custom = CustomInterval(num("sec", 0), num("min", 30), num("hour", 0), num("day", 0)),
                 spanCols = num("sx", 4).coerceIn(1, 4),
@@ -247,17 +289,20 @@ class MainActivity : Activity() {
         }
         root.addView(code, lp(-1, 0, 1f))
         root.addView(button("Settings") { draftSettings() }, lp(-1, -2))
-        root.addView(button("Create widget", "#5B6CFF") {
-            val widget = draftWidget(System.currentTimeMillis().toString())
-            if (widget == null) toast("Enter some HTML first") else {
-                store.upsertWidget(widget)
-                getSharedPreferences("widget_cfg", MODE_PRIVATE).edit()
-                    .putBoolean("confirm_${widget.id}", d.getBoolean("confirm", true)).apply()
-                d.edit().clear().apply()
-                toast("Widget created")
-                home()
-            }
-        }, lp(-1, -2))
+        if (editId == null) {
+            root.addView(button("Create widget", "#5B6CFF") {
+                if (commit() != null) {
+                    draftPrefs().edit().clear().apply()
+                    toast("Widget created")
+                    home()
+                }
+            }, lp(-1, -2))
+        } else {
+            val bar = LinearLayout(this)
+            bar.addView(button("Save", "#5B6CFF") { if (commit() != null) toast("Saved") }, lp(0, -2, 1f))
+            bar.addView(button("Upload to Home") { commit()?.let { addHome(it) } }, lp(0, -2, 1f))
+            root.addView(bar)
+        }
         setContentView(root)
     }
 
@@ -269,7 +314,7 @@ class MainActivity : Activity() {
             setOnMenuItemClickListener {
                 when (it.itemId) {
                     0 -> addHome(w.id)
-                    1 -> edit("Edit code", WidgetHtmlCompiler.compile(w)) { code -> save(w.copy(htmlOverride = code)) }
+                    1 -> openEditor(w)
                     2 -> edit("Rename", w.name) { name -> save(w.copy(name = name.ifBlank { w.name })) }
                     else -> confirm("Delete ${w.name}?") {
                         store.deleteWidget(w.id)
