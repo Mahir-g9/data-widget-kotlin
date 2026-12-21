@@ -62,6 +62,29 @@ class MainActivity : Activity() {
         gravity = Gravity.CENTER
         background = shape(color)
         setOnClickListener { action(it) }
+        decorate(this, value)
+    }
+    private fun iconText(res: Int, name: String): CharSequence {
+        val icon = getDrawable(res)!!
+        icon.setBounds(0, 0, dp(22), dp(22))
+        val out = android.text.SpannableString(if (name.isEmpty()) " " else "  $name")
+        out.setSpan(android.text.style.ImageSpan(icon), 0, 1, 0)
+        return out
+    }
+    private fun decorate(view: TextView, value: String) {
+        val (res, name) = when (value) {
+            "API key" -> R.drawable.ic_key_round to "API key"
+            "\u2726 AI" -> R.drawable.ic_sparkles to "AI"
+            "\u22EE" -> R.drawable.ic_ellipsis_vertical to ""
+            "\u2190" -> R.drawable.ic_arrow_left to ""
+            "Clear" -> R.drawable.ic_eraser to ""
+            "+" -> R.drawable.ic_paperclip to ""
+            "\u2713" -> R.drawable.ic_check to ""
+            "Send" -> R.drawable.ic_send to ""
+            else -> return
+        }
+        view.text = iconText(res, name)
+        view.contentDescription = value
     }
     private fun lp(w: Int, h: Int, weight: Float = 0f) = LinearLayout.LayoutParams(w, h, weight).apply {
         setMargins(dp(4), dp(4), dp(4), dp(4))
@@ -102,12 +125,14 @@ class MainActivity : Activity() {
 
     private fun more(anchor: View, w: WidgetRecord) {
         PopupMenu(this, anchor).apply {
-            listOf("Add to Home Screen", "Edit Code", "Rename", "Delete").forEach { menu.add(it) }
+            listOf(R.drawable.ic_square_plus to "Add to Home Screen", R.drawable.ic_code to "Edit Code",
+                R.drawable.ic_pencil to "Rename", R.drawable.ic_trash_2 to "Delete")
+                .forEachIndexed { i, item -> menu.add(0, i, 0, iconText(item.first, item.second)) }
             setOnMenuItemClickListener {
-                when (it.title.toString()) {
-                    "Add to Home Screen" -> addHome(w.id)
-                    "Edit Code" -> edit("Edit code", WidgetHtmlCompiler.compile(w)) { code -> save(w.copy(htmlOverride = code)) }
-                    "Rename" -> edit("Rename", w.name) { name -> save(w.copy(name = name.ifBlank { w.name })) }
+                when (it.itemId) {
+                    0 -> addHome(w.id)
+                    1 -> edit("Edit code", WidgetHtmlCompiler.compile(w)) { code -> save(w.copy(htmlOverride = code)) }
+                    2 -> edit("Rename", w.name) { name -> save(w.copy(name = name.ifBlank { w.name })) }
                     else -> confirm("Delete ${w.name}?") {
                         store.deleteWidget(w.id)
                         refresh()
