@@ -39,5 +39,6 @@ class MainActivity : Activity() {
             addView(editor)
         }
         setContentView(root)
+        android.widget.Toast.makeText(this, "widcat Studio v1.1.1", android.widget.Toast.LENGTH_SHORT).show()
     }
 }
