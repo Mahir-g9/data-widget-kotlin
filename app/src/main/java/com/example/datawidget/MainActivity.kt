@@ -471,13 +471,40 @@ class MainActivity : Activity() {
         liveText = ""
         chat()
         stream(key, body)
+        animate()
+    }
+
+    private fun animate() {
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        var shown = 0
+        var tick = 0
+        handler.post(object : Runnable {
+            override fun run() {
+                if (!busy || isDestroyed) return
+                tick++
+                val full = liveText
+                if (shown > full.length) shown = 0
+                val before = shown
+                shown = minOf(full.length, shown + maxOf(2, (full.length - shown) / 12))
+                live?.text = if (full.isEmpty()) "Thinking" + ".".repeat(tick / 10 % 3 + 1)
+                    else full.take(shown) + " \u258D"
+                if (shown != before) bottom()
+                handler.postDelayed(this, 30)
+            }
+        })
     }
 
     private fun stream(key: String, body: String) {
         Thread {
             val reply = StringBuilder()
             val calls = mutableListOf<JSONObject>()
-            val result = runCatching {
+            var attempt = 1
+            var result: Result<Unit>
+            while (true) {
+                reply.setLength(0)
+                calls.clear()
+                runOnUiThread { liveText = "" }
+                result = runCatching {
                 val conn = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse")
                     .openConnection() as HttpURLConnection
                 conn.requestMethod = "POST"
@@ -501,15 +528,19 @@ class MainActivity : Activity() {
                         if (piece.isNotEmpty() && !part.optBoolean("thought")) {
                             reply.append(piece)
                             val soFar = reply.toString()
-                            runOnUiThread {
-                                liveText = soFar
-                                live?.text = soFar
-                                bottom()
-                            }
+                            runOnUiThread { liveText = soFar }
                         }
                     }
                 }
+                }
+                val error = result.exceptionOrNull()
+                val why = error?.message.orEmpty()
+                val temporary = error is java.io.IOException || why.startsWith("HTTP 5") || why.startsWith("HTTP 429")
+                if (!temporary || attempt == 4) break
+                attempt++
+                Thread.sleep(3000)
             }
+            if (result.isSuccess && reply.isNotEmpty()) Thread.sleep(900)
             runOnUiThread {
                 busy = false
                 result.onFailure { reply.append("\nError: ${it.message.orEmpty().replace(key, "***")}") }
