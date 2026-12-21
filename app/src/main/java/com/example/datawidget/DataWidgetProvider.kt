@@ -15,46 +15,48 @@ import android.widget.RemoteViews
 
 class DataWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, appWidgetIds: IntArray) {
-        val prefs = context.getSharedPreferences("widget_prefs", Context.MODE_PRIVATE)
-        val fallback = context.assets.open("data_widget.html").bufferedReader().use { it.readText() }
+        if (appWidgetIds.isEmpty()) return
+        val app = context.applicationContext
+        val prefs = app.getSharedPreferences("widget_prefs", Context.MODE_PRIVATE)
+        val fallback = app.assets.open("data_widget.html").bufferedReader().use { it.readText() }
         val html = prefs.getString("html", fallback) ?: fallback
-
-        for (id in appWidgetIds) {
-            renderHtmlToWidget(context, manager, id, html)
-        }
-    }
-
-    private fun renderHtmlToWidget(context: Context, manager: AppWidgetManager, widgetId: Int, html: String) {
-        val widthPx = 720
-        val heightPx = 420
-        val webView = WebView(context).apply {
-            settings.javaScriptEnabled = true
-            layout(0, 0, widthPx, heightPx)
-            measure(
-                View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(heightPx, View.MeasureSpec.EXACTLY)
-            )
-            loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
-        }
-        Handler(Looper.getMainLooper()).postDelayed({
-            val bmp = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bmp)
-            webView.draw(canvas)
-
-            val views = RemoteViews(context.packageName, R.layout.widget_data).apply {
-                setImageViewBitmap(R.id.widget_image, bmp)
-                val refreshIntent = Intent(context, DataWidgetProvider::class.java).apply {
-                    action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
-                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, intArrayOf(widgetId))
-                }
-                val pi = PendingIntent.getBroadcast(
-                    context, widgetId, refreshIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val width = 720
+        val height = 420
+        val pages = appWidgetIds.map { id ->
+            id to WebView(app).apply {
+                settings.javaScriptEnabled = true
+                setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                measure(
+                    View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
                 )
-                setOnClickPendingIntent(R.id.widget_image, pi)
+                layout(0, 0, width, height)
+                loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
             }
-            manager.updateAppWidget(widgetId, views)
-            webView.destroy()
+        }
+        val pending = goAsync()
+        Handler(Looper.getMainLooper()).postDelayed({
+            try {
+                for ((id, web) in pages) {
+                    val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                    web.draw(Canvas(bmp))
+                    val refresh = Intent(app, DataWidgetProvider::class.java).apply {
+                        action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
+                        putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, intArrayOf(id))
+                    }
+                    val pi = PendingIntent.getBroadcast(
+                        app, id, refresh,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                    val views = RemoteViews(app.packageName, R.layout.widget_data)
+                    views.setImageViewBitmap(R.id.widget_image, bmp)
+                    views.setOnClickPendingIntent(R.id.widget_image, pi)
+                    manager.updateAppWidget(id, views)
+                    web.destroy()
+                }
+            } finally {
+                pending.finish()
+            }
         }, 1200)
     }
 }

@@ -4,6 +4,15 @@ plugins {
 }
 
 android {
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("widcat.p12")
+            storeType = "pkcs12"
+            storePassword = "widcat123"
+            keyAlias = "widcat"
+            keyPassword = "widcat123"
+        }
+    }
     namespace = "com.example.datawidget"
     compileSdk = 34
 
@@ -11,8 +20,8 @@ android {
         applicationId = "com.example.datawidget"
         minSdk = 24
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.1.1"
+        versionCode = 4
+        versionName = "2.0.0"
     }
 
     buildTypes {
