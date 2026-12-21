@@ -18,7 +18,7 @@ import android.widget.RemoteViews
 import com.example.datawidget.studio.WidgetHtmlCompiler
 import com.example.datawidget.studio.WidgetStorage
 
-class DataWidgetProvider : AppWidgetProvider() {
+open class DataWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, appWidgetIds: IntArray) {
         if (appWidgetIds.isEmpty()) return
         val app = context.applicationContext
@@ -29,6 +29,10 @@ class DataWidgetProvider : AppWidgetProvider() {
             if (design == null) {
                 design = prefs.getString("pending", null)
                 if (design != null) prefs.edit().putString("w_$id", design).remove("pending").apply()
+            }
+            if (design == null) {
+                design = Slots.newest(app).getOrNull(Slots.number(manager, id) - 1)?.id
+                if (design != null) prefs.edit().putString("w_$id", design).apply()
             }
             val html = saved.find { it.id == design }?.let { WidgetHtmlCompiler.compile(it) }
                 ?: "<body style='background:#14161c;color:white;font:18px sans-serif;text-align:center;padding-top:60px'>Tap to choose a widget</body>"
@@ -43,7 +47,7 @@ class DataWidgetProvider : AppWidgetProvider() {
                 loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
             }
         }
-        val all = manager.getAppWidgetIds(android.content.ComponentName(app, DataWidgetProvider::class.java))
+        val all = Slots.ids(app)
         val seconds = all.toList().mapNotNull { id ->
             saved.find { it.id == prefs.getString("w_$id", null) }?.settings?.custom
         }.minOfOrNull { it.days * 86400L + it.hours * 3600L + it.minutes * 60L + it.seconds }
@@ -68,6 +72,9 @@ class DataWidgetProvider : AppWidgetProvider() {
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
                     val views = RemoteViews(app.packageName, R.layout.widget_data)
                     views.setImageViewBitmap(R.id.widget_image, bmp)
+                    val shown = saved.find { it.id == prefs.getString("w_$id", null) }
+                    views.setViewVisibility(R.id.sun,
+                        if (shown?.htmlOverride?.contains("spin-sun") == true) View.VISIBLE else View.GONE)
                     views.setOnClickPendingIntent(R.id.widget_image, PendingIntent.getActivity(app, id, pick,
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
                     manager.updateAppWidget(id, views)
@@ -90,14 +97,14 @@ class PickActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 0)
-        val list = WidgetStorage(this).listWidgets()
+        val list = Slots.newest(this)
         if (list.isEmpty()) {
             startActivity(Intent(this, MainActivity::class.java))
             finish()
             return
         }
         AlertDialog.Builder(this).setTitle("Choose a design")
-            .setItems(list.map { it.name }.toTypedArray()) { _, i ->
+            .setItems(list.map { it.name + "\n" + Slots.date(this, it.id) }.toTypedArray()) { _, i ->
                 getSharedPreferences("widget_prefs", MODE_PRIVATE).edit().putString("w_$id", list[i].id).apply()
                 sendBroadcast(Intent(this, DataWidgetProvider::class.java)
                     .setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE)

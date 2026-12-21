@@ -8,4 +8,13 @@
         android:layout_height="match_parent"
         android:contentDescription="Data Widget"
         android:scaleType="fitCenter" />
+    <ProgressBar
+        android:id="@+id/sun"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:layout_gravity="top|end"
+        android:layout_margin="10dp"
+        android:indeterminateDrawable="@drawable/spin_sun"
+        android:indeterminateDuration="5000"
+        android:visibility="gone" />
 </FrameLayout>

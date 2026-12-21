@@ -106,6 +106,7 @@ class MainActivity : Activity() {
     private fun home() {
         onHome = true
         editId = null
+        Slots.sync(this)
         onChat = false
         live = null
         val root = screen()
@@ -115,11 +116,11 @@ class MainActivity : Activity() {
         root.addView(nav(0))
         root.addView(top)
         val list = column()
-        val widgets = runCatching { store.listWidgets() }.getOrDefault(emptyList())
+        val widgets = runCatching { Slots.newest(this) }.getOrDefault(emptyList())
         if (widgets.isEmpty()) list.addView(label("No widgets yet. Tap AI to make one."))
         for (w in widgets) {
             val card = LinearLayout(this).apply { background = shape("#171A22") }
-            card.addView(button(w.name, "#171A22") { preview(w) }, lp(0, -2, 1f))
+            card.addView(button(w.name + "\n" + Slots.date(this, w.id), "#171A22") { preview(w) }, lp(0, -2, 1f))
             card.addView(button("\u22EE", "#171A22") { more(it, w) }, lp(-2, -2))
             list.addView(card, lp(-1, -2))
         }
@@ -354,10 +355,10 @@ class MainActivity : Activity() {
             .setNegativeButton("Close", null).show()
     }
 
-    private fun widgetIds() = AppWidgetManager.getInstance(this)
-        .getAppWidgetIds(ComponentName(this, DataWidgetProvider::class.java))
+    private fun widgetIds() = Slots.ids(this)
 
     private fun refresh() {
+        Slots.sync(this)
         sendBroadcast(Intent(this, DataWidgetProvider::class.java)
             .setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE)
             .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, widgetIds()))
@@ -459,7 +460,7 @@ class MainActivity : Activity() {
             "or put it on the home screen (action home). For create and update send a complete self-contained " +
             "HTML document designed for a 260x150 CSS px card, rounded, no external resources. Draw real " +
             "graphics with inline SVG or CSS. Home screen widgets are still snapshots, so the first frame " +
-            "must look complete. Current widgets:\n$mine"
+            "must look complete. For a spinning sun, do not draw the sun: put <!--spin-sun--> in the HTML and keep the top-right corner empty. Current widgets:\n$mine"
         val tool = """{"functionDeclarations":[{"name":"widget","description":"Manage the user's widgets","parameters":{"type":"OBJECT","properties":{"action":{"type":"STRING","enum":["create","update","delete","home"]},"id":{"type":"STRING"},"name":{"type":"STRING"},"html":{"type":"STRING"}},"required":["action","id"]}}]}"""
         val body = JSONObject()
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))

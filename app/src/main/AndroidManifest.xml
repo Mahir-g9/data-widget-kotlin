@@ -19,6 +19,7 @@
 
         <receiver
             android:name=".DataWidgetProvider"
+            android:label="Widget 1"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -28,5 +29,41 @@
                 android:resource="@xml/data_widget_info" />
         </receiver>
         <activity android:name=".PickActivity" android:exported="false" android:taskAffinity="" android:excludeFromRecents="true" android:theme="@android:style/Theme.Material.Dialog" />
+        <receiver android:name=".Slot2" android:label="Widget 2" android:enabled="false" android:exported="true">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/data_widget_info" />
+        </receiver>
+        <receiver android:name=".Slot3" android:label="Widget 3" android:enabled="false" android:exported="true">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/data_widget_info" />
+        </receiver>
+        <receiver android:name=".Slot4" android:label="Widget 4" android:enabled="false" android:exported="true">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/data_widget_info" />
+        </receiver>
+        <receiver android:name=".Slot5" android:label="Widget 5" android:enabled="false" android:exported="true">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/data_widget_info" />
+        </receiver>
+        <receiver android:name=".Slot6" android:label="Widget 6" android:enabled="false" android:exported="true">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/data_widget_info" />
+        </receiver>
+        <receiver android:name=".Slot7" android:label="Widget 7" android:enabled="false" android:exported="true">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/data_widget_info" />
+        </receiver>
+        <receiver android:name=".Slot8" android:label="Widget 8" android:enabled="false" android:exported="true">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/data_widget_info" />
+        </receiver>
+        <receiver android:name=".Slot9" android:label="Widget 9" android:enabled="false" android:exported="true">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/data_widget_info" />
+        </receiver>
+        <receiver android:name=".Slot10" android:label="Widget 10" android:enabled="false" android:exported="true">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/data_widget_info" />
+        </receiver>
     </application>
 </manifest>
