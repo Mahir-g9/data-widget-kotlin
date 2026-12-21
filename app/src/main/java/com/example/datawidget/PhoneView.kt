@@ -55,8 +55,13 @@ class PhoneView(private val activity: Activity, private val designs: Map<String,
         post { draw() }
     }
 
+    fun placeDraft() {
+        items.removeAll { it.id == "draft" }
+        add("draft")
+    }
+
     fun add(id: String) {
-        for ((w, h) in listOf(4 to 2, 2 to 2, 2 to 1, 1 to 1)) {
+        for ((w, h) in listOf((designs[id]?.settings?.spanCols ?: 4) to (designs[id]?.settings?.spanRows ?: 2), 4 to 2, 2 to 2, 2 to 1, 1 to 1)) {
             for (y in 0..6 - h) for (x in 0..4 - w) {
                 if (free(x, y, w, h, null)) {
                     items.add(Item(id, x, y, w, h))

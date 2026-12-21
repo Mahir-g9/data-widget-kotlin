@@ -43,6 +43,20 @@ class DataWidgetProvider : AppWidgetProvider() {
                 loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
             }
         }
+        val all = manager.getAppWidgetIds(android.content.ComponentName(app, DataWidgetProvider::class.java))
+        val seconds = all.toList().mapNotNull { id ->
+            saved.find { it.id == prefs.getString("w_$id", null) }?.settings?.custom
+        }.minOfOrNull { it.days * 86400L + it.hours * 3600L + it.minutes * 60L + it.seconds }
+        if (seconds != null && seconds > 0) {
+            val again = Intent(app, DataWidgetProvider::class.java)
+                .setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, all)
+            val alarm = app.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
+            alarm.set(android.app.AlarmManager.ELAPSED_REALTIME,
+                android.os.SystemClock.elapsedRealtime() + seconds.coerceAtLeast(60L) * 1000,
+                PendingIntent.getBroadcast(app, 1, again,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+        }
         val pending = goAsync()
         Handler(Looper.getMainLooper()).postDelayed({
             try {

@@ -143,7 +143,8 @@ class MainActivity : Activity() {
         live = null
         val root = screen()
         root.addView(nav(2))
-        val widgets = store.listWidgets()
+        val draftItem = draftWidget("draft")
+        val widgets = store.listWidgets() + listOfNotNull(draftItem)
         val view = PhoneView(this, widgets.associateBy { it.id })
         root.addView(view, LinearLayout.LayoutParams(dp(280), 0, 1f).apply { gravity = Gravity.CENTER_HORIZONTAL })
         root.addView(button("Add widget to phone", "#5B6CFF") {
@@ -152,65 +153,111 @@ class MainActivity : Activity() {
                 .setItems(widgets.map { it.name }.toTypedArray()) { _, i -> view.add(widgets[i].id) }.show()
         }, lp(-1, -2))
         setContentView(root)
+        if (draftItem != null) view.placeDraft()
+    }
+
+    private fun draftPrefs() = getSharedPreferences("create_draft", MODE_PRIVATE)
+
+    private fun draftWidget(id: String): WidgetRecord? {
+        val d = draftPrefs()
+        val code = d.getString("html", "").orEmpty()
+        if (code.isBlank()) return null
+        fun num(key: String, start: Int) = d.getString(key, null)?.toIntOrNull() ?: start
+        val light = d.getBoolean("light", false)
+        val radius = num("radius", 16).coerceIn(0, 60)
+        val bg = if (d.getBoolean("clear", false)) "transparent" else if (light) "#ECEEF3" else "#171A22"
+        val fg = if (light) "#14161C" else "#F4F5F8"
+        val csp = if (d.getBoolean("js", true)) ""
+            else "<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'none'\">"
+        val html = csp + "<meta name='viewport' content='width=device-width,initial-scale=1'>" +
+            "<body style='margin:0;background:transparent'><div style='height:100vh;overflow:hidden;" +
+            "font-family:sans-serif;color:$fg;background:$bg;border-radius:${radius}px'>$code</div></body>"
+        return WidgetRecord(
+            id = id,
+            name = d.getString("title", "").orEmpty().ifBlank { "My widget" },
+            theme = if (light) "light" else "dark",
+            radiusDp = radius,
+            htmlOverride = html,
+            settings = WidgetSettings(
+                custom = CustomInterval(num("sec", 0), num("min", 30), num("hour", 0), num("day", 0)),
+                spanCols = num("sx", 4).coerceIn(1, 4),
+                spanRows = num("sy", 2).coerceIn(1, 6)
+            )
+        )
+    }
+
+    private fun draftSettings() {
+        val d = draftPrefs()
+        val form = column()
+        val saves = mutableListOf<() -> Unit>()
+        val edit = d.edit()
+        fun field(key: String, title: String, start: String, number: Boolean = true) {
+            val input = EditText(this).apply {
+                if (number) inputType = InputType.TYPE_CLASS_NUMBER
+                setText(d.getString(key, start))
+            }
+            form.addView(label(title, 14f))
+            form.addView(input)
+            saves.add { edit.putString(key, input.text.toString()) }
+        }
+        fun check(key: String, title: String, start: Boolean) {
+            val box = CheckBox(this).apply {
+                text = title
+                isChecked = d.getBoolean(key, start)
+            }
+            form.addView(box)
+            saves.add { edit.putBoolean(key, box.isChecked) }
+        }
+        field("title", "Title", "My widget", false)
+        field("sx", "Width in columns (1-4)", "4")
+        field("sy", "Height in rows (1-6)", "2")
+        field("sec", "Refresh: seconds", "0")
+        field("min", "Refresh: minutes", "30")
+        field("hour", "Refresh: hours", "0")
+        field("day", "Refresh: days", "0")
+        check("light", "Light theme (off = dark_flat)", false)
+        field("radius", "Corner radius (dp)", "16")
+        check("clear", "Transparent background", false)
+        check("js", "JavaScript enabled", true)
+        check("confirm", "Confirm before AI overwrites", true)
+        AlertDialog.Builder(this).setTitle("Settings")
+            .setView(ScrollView(this).apply { addView(form) })
+            .setPositiveButton("Save") { _, _ ->
+                saves.forEach { it() }
+                edit.apply()
+            }
+            .setNegativeButton("Cancel", null).show()
     }
 
     private fun make() {
         onHome = false
         onChat = false
         live = null
-        val saved = getSharedPreferences("create_draft", MODE_PRIVATE)
+        val d = draftPrefs()
         val root = screen()
         root.addView(nav(1))
-        val form = column()
-        fun field(key: String, title: String, start: String, lines: Int = 1): EditText {
-            val input = EditText(this).apply {
-                if (lines > 1) {
-                    inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-                    minLines = lines
-                    gravity = Gravity.TOP
-                }
-                setText(saved.getString(key, start))
-                setTextColor(Color.WHITE)
-                doAfterTextChanged { saved.edit().putString(key, it.toString()).apply() }
-            }
-            form.addView(label(title, 14f))
-            form.addView(input)
-            return input
+        val code = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            gravity = Gravity.TOP
+            hint = "Paste or write HTML"
+            setText(d.getString("html", ""))
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.GRAY)
+            doAfterTextChanged { d.edit().putString("html", it.toString()).apply() }
         }
-        val name = field("name", "Name", "My widget")
-        val color = field("color", "Background color", "#171A22")
-        val radius = field("radius", "Corner radius (0-60)", "20")
-        val code = field("html", "HTML", "<h2 style='text-align:center'>Hello</h2>", 8)
-
-        fun record(): WidgetRecord {
-            val bg = color.text.toString().trim().takeIf { it.matches(Regex("#[0-9a-fA-F]{6}")) } ?: "#171A22"
-            val round = (radius.text.toString().toIntOrNull() ?: 20).coerceIn(0, 60)
-            val html = "<meta name='viewport' content='width=device-width,initial-scale=1'>" +
-                "<body style='margin:0;background:transparent'>" +
-                "<div style='height:100vh;overflow:hidden;color:white;font-family:sans-serif;" +
-                "background:$bg;border-radius:${round}px'>${code.text}</div></body>"
-            return WidgetRecord(id = System.currentTimeMillis().toString(),
-                name = name.text.toString().ifBlank { "My widget" }, htmlOverride = html)
-        }
-
-        form.addView(button("Preview") {
-            val web = WebView(this).apply {
-                settings.javaScriptEnabled = true
-                settings.blockNetworkLoads = true
-                setBackgroundColor(Color.TRANSPARENT)
-                loadDataWithBaseURL(null, record().htmlOverride, "text/html", "utf-8", null)
+        root.addView(code, lp(-1, 0, 1f))
+        root.addView(button("Settings") { draftSettings() }, lp(-1, -2))
+        root.addView(button("Create widget", "#5B6CFF") {
+            val widget = draftWidget(System.currentTimeMillis().toString())
+            if (widget == null) toast("Enter some HTML first") else {
+                store.upsertWidget(widget)
+                getSharedPreferences("widget_cfg", MODE_PRIVATE).edit()
+                    .putBoolean("confirm_${widget.id}", d.getBoolean("confirm", true)).apply()
+                d.edit().clear().apply()
+                toast("Widget created")
+                home()
             }
-            val box = FrameLayout(this)
-            box.addView(web, FrameLayout.LayoutParams(720, 420, Gravity.CENTER))
-            AlertDialog.Builder(this).setView(box).setPositiveButton("Close", null).show()
         }, lp(-1, -2))
-        form.addView(button("Create widget", "#5B6CFF") {
-            store.upsertWidget(record())
-            saved.edit().clear().apply()
-            toast("Widget created")
-            home()
-        }, lp(-1, -2))
-        root.addView(ScrollView(this).apply { addView(form) }, lp(-1, 0, 1f))
         setContentView(root)
     }
 
@@ -429,6 +476,15 @@ class MainActivity : Activity() {
     }
 
     private fun permission(calls: List<JSONObject>) {
+        val known = store.listWidgets().map { it.id }
+        val cfg = getSharedPreferences("widget_cfg", MODE_PRIVATE)
+        if (calls.all { it.optString("action") == "update" && it.optString("id") in known &&
+                !cfg.getBoolean("confirm_" + it.optString("id"), true) }) {
+            calls.forEach { run(it) }
+            refresh()
+            if (onChat) chat() else if (onHome) home()
+            return
+        }
         val summary = calls.joinToString("\n") { "\u2022 ${it.optString("action")}: ${it.optString("name", it.optString("id"))}" }
         AlertDialog.Builder(this)
             .setTitle("Allow the AI to create, update, delete your widget?")

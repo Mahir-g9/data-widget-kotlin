@@ -20,8 +20,8 @@ android {
         applicationId = "com.example.datawidget"
         minSdk = 24
         targetSdk = 34
-        versionCode = 9
-        versionName = "2.5.0"
+        versionCode = 10
+        versionName = "2.6.0"
     }
 
     buildTypes {

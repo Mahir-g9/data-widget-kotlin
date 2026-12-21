@@ -1,6 +1,6 @@
 package com.example.datawidget.studio
 
-data class CustomInterval(val seconds: Int = 0, val minutes: Int = 15, val hours: Int = 0, val days: Int = 0)
+data class CustomInterval(val seconds: Int = 0, val minutes: Int = 30, val hours: Int = 0, val days: Int = 0)
 data class WidgetSettings(
     val keepUpdating: Boolean = false,
     val intervalMode: String = "minute",
