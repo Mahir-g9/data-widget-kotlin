@@ -29,6 +29,7 @@ class MainActivity : Activity() {
     private val store by lazy { WidgetStorage(this) }
     private val chatFile by lazy { File(filesDir, "chat.json") }
     private var onHome = true
+    private var onChat = false
     private var busy = false
     private var attach: JSONObject? = null
     private var attachName = ""
@@ -103,11 +104,13 @@ class MainActivity : Activity() {
 
     private fun home() {
         onHome = true
+        onChat = false
         live = null
         val root = screen()
         val top = LinearLayout(this)
         top.addView(label("widcat", 26f), lp(0, -2, 1f))
         top.addView(button("API key") { keySettings() }, lp(-2, -2))
+        root.addView(nav(if (onHome) 0 else 1))
         root.addView(top)
         val list = column()
         val widgets = runCatching { store.listWidgets() }.getOrDefault(emptyList())
@@ -120,6 +123,33 @@ class MainActivity : Activity() {
         }
         root.addView(ScrollView(this).apply { addView(list) }, lp(-1, 0, 1f))
         root.addView(button("\u2726 AI", "#5B6CFF") { chat() }, lp(-1, -2))
+        setContentView(root)
+    }
+
+    private fun nav(active: Int): LinearLayout {
+        val bar = LinearLayout(this)
+        listOf("Home", "Create", "Preview").forEachIndexed { i, name ->
+            bar.addView(button(name, if (i == active) "#5B6CFF" else "#23262F") {
+                when (i) { 0 -> home(); 1 -> chat(); else -> phone() }
+            }, lp(0, -2, 1f))
+        }
+        return bar
+    }
+
+    private fun phone() {
+        onHome = false
+        onChat = false
+        live = null
+        val root = screen()
+        root.addView(nav(2))
+        val widgets = store.listWidgets()
+        val view = PhoneView(this, widgets.associateBy { it.id })
+        root.addView(view, LinearLayout.LayoutParams(dp(280), 0, 1f).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        root.addView(button("Add widget to phone", "#5B6CFF") {
+            if (widgets.isEmpty()) toast("Create a widget first")
+            else AlertDialog.Builder(this)
+                .setItems(widgets.map { it.name }.toTypedArray()) { _, i -> view.add(widgets[i].id) }.show()
+        }, lp(-1, -2))
         setContentView(root)
     }
 
@@ -217,6 +247,7 @@ class MainActivity : Activity() {
 
     private fun chat() {
         onHome = false
+        onChat = true
         live = null
         val root = screen()
         val top = LinearLayout(this)
@@ -228,6 +259,7 @@ class MainActivity : Activity() {
                 chat()
             }
         }, lp(-2, -2))
+        root.addView(nav(if (onHome) 0 else 1))
         root.addView(top)
         val list = column()
         history().forEach { bubble(list, it.getString("r"), it.getString("t")) }
@@ -330,7 +362,7 @@ class MainActivity : Activity() {
                 busy = false
                 result.onFailure { reply.append("\nError: ${it.message.orEmpty().replace(key, "***")}") }
                 if (reply.isNotEmpty()) remember("model", reply.toString().trim())
-                if (!onHome) chat()
+                if (onChat) chat()
                 if (result.isSuccess && calls.isNotEmpty() && !isDestroyed) permission(calls)
             }
         }.start()
@@ -345,11 +377,11 @@ class MainActivity : Activity() {
                 calls.forEach { run(it) }
                 refresh()
                 remember("model", "Done:\n$summary")
-                if (onHome) home() else chat()
+                if (onChat) chat() else if (onHome) home() else phone()
             }
             .setNegativeButton("Deny") { _, _ ->
                 remember("model", "Widget change denied")
-                if (!onHome) chat()
+                if (onChat) chat()
             }.show()
     }
 
