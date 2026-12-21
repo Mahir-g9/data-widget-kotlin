@@ -24,6 +24,10 @@ class WidgetStorage(private val ctx: Context) {
     fun upsertWidget(w: WidgetRecord) {
         val current = listWidgets().filterNot { it.id == w.id }.toMutableList()
         current.add(0, w)
+        val used = ctx.getSharedPreferences("widget_prefs", Context.MODE_PRIVATE).all.values.toSet()
+        val keep = (listOf(w) + current.drop(1).sortedByDescending { it.id in used }).take(10).map { it.id }.toSet()
+        current.filterNot { it.id in keep }.forEach { File(dir, "widget_${it.id}.html").delete() }
+        current.retainAll { it.id in keep }
         val arr = JSONArray().apply { current.forEach { put(toJson(it)) } }
         File(dir, "registry.json").writeText(arr.toString(2))
         File(dir, "widget_${w.id}.html").writeText(WidgetHtmlCompiler.compile(w))
